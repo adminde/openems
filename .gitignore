@@ -204,7 +204,6 @@ typings/
 
 ### Claude ###
 /.claude/
-!/.claude/CLAUDE.md
 
 ### Gradle ###
 .gradle
