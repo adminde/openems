@@ -2,6 +2,8 @@ package io.openems.edge.app.common.props;
 
 import static io.openems.common.utils.JsonUtils.toJsonArray;
 import static io.openems.edge.app.common.props.CommonProps.defaultDef;
+import static io.openems.edge.app.integratedsystem.FeneconHomeComponents.isHardwareInstalledForMasterBox;
+import static io.openems.edge.core.appmanager.TranslationUtil.getTranslation;
 import static io.openems.edge.core.appmanager.TranslationUtil.translate;
 import static io.openems.edge.core.appmanager.formly.builder.selectgroup.Option.buildOption;
 import static io.openems.edge.core.appmanager.formly.builder.selectgroup.OptionGroup.buildOptionGroup;
@@ -11,7 +13,9 @@ import static java.util.stream.Collectors.joining;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.ResourceBundle;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -35,7 +39,7 @@ import io.openems.edge.core.appmanager.ComponentUtil.RelayContactInfo;
 import io.openems.edge.core.appmanager.ComponentUtil.RelayInfo;
 import io.openems.edge.core.appmanager.Nameable;
 import io.openems.edge.core.appmanager.OpenemsApp;
-import io.openems.edge.core.appmanager.TranslationUtil;
+import io.openems.edge.core.appmanager.OpenemsAppInstance;
 import io.openems.edge.core.appmanager.Type;
 import io.openems.edge.core.appmanager.Type.Parameter.BundleProvider;
 import io.openems.edge.core.appmanager.formly.Exp;
@@ -227,41 +231,48 @@ public final class RelayProps {
 	 * @param isHomeInstalled       if a home is installed; can be obtained with
 	 *                              {@link PropsUtil#isHomeInstalled(io.openems.edge.core.appmanager.AppManagerUtil)}
 	 * @param onlyHighVoltageRelays determines which relay channels are disabled
+	 * @param deviceHardware        the {@link OpenemsAppInstance} of the device
+	 *                              hardware
 	 * @return the {@link RelayContactFilter}
 	 */
 	public static RelayContactFilter feneconHomeFilter(//
 			final Language l, //
 			final boolean isHomeInstalled, //
-			final boolean onlyHighVoltageRelays //
+			final boolean onlyHighVoltageRelays, //
+			final OpenemsAppInstance deviceHardware //
 	) {
-		if (!isHomeInstalled) {
+		if (!isHomeInstalled || isHardwareInstalledForMasterBox(deviceHardware)) {
 			return emptyFilter();
 		}
 		final var bundle = AbstractOpenemsApp.getTranslationBundle(l);
+		final List<String> highVoltageRelays = List.of("Relay5", "Relay6");
+		String startupBatteryRelay = "Relay4";
+		final List<String> channelFilter = List.of(startupBatteryRelay, "Relay7", "Relay8");
 
-		return RelayContactFilter.create() //
-				.withChannelFilter((component, channel) -> {
-					if ("io0".equals(component.id())) {
-						if (List.of("Relay4", "Relay7", "Relay8").stream() //
-								.anyMatch(c -> c.equals(channel.channelId().id()))) {
-							return false;
-						}
-					}
-					return true;
-				}) //
-				.withChannelAliasMapper((component, channel) -> relayAliasMapper(channel)) //
-				.withDisabledReasons((component, channel) -> {
-					if (!onlyHighVoltageRelays) {
-						return emptyList();
-					}
-					if ("io0".equals(component.id())) {
-						if (List.of("Relay5", "Relay6").stream() //
-								.anyMatch(c -> c.equals(channel.channelId().id()))) {
-							return List.of(TranslationUtil.getTranslation(bundle, "relay.notApproved"));
-						}
-					}
-					return emptyList();
-				});
+		return createRelayContactFilter(bundle, onlyHighVoltageRelays, highVoltageRelays, channelFilter);
+	}
+
+	/**
+	 * Creates a {@link RelayContactFilter} for a techbase CM4 Gen 3.
+	 * 
+	 * @param l                     the current language
+	 * @param onlyHighVoltageRelays determines which relay channels are disabled
+	 * @param deviceHardware        the {@link OpenemsAppInstance} of the device
+	 * @return the {@link RelayContactFilter}
+	 */
+	public static RelayContactFilter techbaseCm4Gen3Filter(//
+			final Language l, //
+			final boolean onlyHighVoltageRelays, //
+			final OpenemsAppInstance deviceHardware //
+	) {
+		if (!isHardwareInstalledForMasterBox(deviceHardware)) {
+			return emptyFilter();
+		}
+		final var bundle = AbstractOpenemsApp.getTranslationBundle(l);
+		final List<String> highVoltageRelays = List.of("Relay4", "Relay5");
+		final String startUpBatteryRelay = "Relay6";
+
+		return createRelayContactFilter(bundle, onlyHighVoltageRelays, highVoltageRelays, List.of(startUpBatteryRelay));
 	}
 
 	/**
@@ -305,15 +316,17 @@ public final class RelayProps {
 	}
 
 	// TODO remove when channels have their own alias
-	private static String relayAliasMapper(BooleanWriteChannel booleanWriteChannel) {
-		// TODO add translation
+	private static String relayAliasMapper(//
+			ResourceBundle bundle, //
+			BooleanWriteChannel booleanWriteChannel //
+	) {
 		for (final var iface : booleanWriteChannel.getComponent().getClass().getInterfaces()) {
 			var alias = switch (iface.getCanonicalName()) {
 			case "io.openems.edge.io.kmtronic.four.IoKmtronicRelay4Port" ->
 				switch (booleanWriteChannel.address().getChannelId()) {
-				case "Relay1" -> "Relais 1 (Pin 11/12)";
-				case "Relay2" -> "Relais 2 (Pin 13/14)";
-				case "Relay3" -> "Relais 3 (Pin 15/16)";
+				case "Relay1" -> translate(bundle, "relay.kmTronicRelay4Port.description", 1, 11, 12);
+				case "Relay2" -> translate(bundle, "relay.kmTronicRelay4Port.description", 2, 13, 14);
+				case "Relay3" -> translate(bundle, "relay.kmTronicRelay4Port.description", 1, 15, 16);
 				default -> null;
 				};
 			case "io.openems.edge.io.kmtronic.eight.IoKmtronicRelay8Port" -> {
@@ -321,14 +334,23 @@ public final class RelayProps {
 					yield null;
 				}
 				yield switch (booleanWriteChannel.address().getChannelId()) {
-				case "Relay1" -> "Relais 1 (Harting 10-polig, Pin 3/4, max. 230V/10A)";
-				case "Relay2" -> "Relais 2 (Harting 10-polig, Pin 5/6, max. 230V/10A)";
-				case "Relay3" -> "Relais 3 (Harting 10-polig, Pin 7/8, max. 230V/10A)";
-				case "Relay5" -> "Relais 5 (Harting 16-polig - C, Pin 5/6, max. 24V/1A)";
-				case "Relay6" -> "Relais 6 (Harting 16-polig - C, Pin 7/8, max. 24V/1A)";
+				case "Relay1" -> translate(bundle, "relay.harting10pole.description", 1, 3, 4, 230, 10);
+				case "Relay2" -> translate(bundle, "relay.harting10pole.description", 2, 5, 6, 230, 10);
+				case "Relay3" -> translate(bundle, "relay.harting10pole.description", 3, 7, 8, 230, 10);
+				case "Relay5" -> translate(bundle, "relay.harting16pole.description", 5, 5, 6, 24, 1);
+				case "Relay6" -> translate(bundle, "relay.harting16pole.description", 6, 7, 8, 24, 1);
 				default -> null;
 				};
 			}
+			case "io.openems.edge.system.fenecon.masterbox2v0.relay.IoMasterBox2v0Relay" ->
+				switch (booleanWriteChannel.address().getChannelId()) {
+				case "Relay1" -> translate(bundle, "relay.harting10pole.description", 1, 3, 4, 230, 10);
+				case "Relay2" -> translate(bundle, "relay.harting10pole.description", 2, 5, 6, 230, 10);
+				case "Relay3" -> translate(bundle, "relay.harting10pole.description", 3, 7, 8, 230, 10);
+				case "Relay4" -> translate(bundle, "relay.harting10pole.description", 4, 9, 10, 24, 2);
+				case "Relay5" -> translate(bundle, "relay.harting10pole.description", 5, 1, 2, 24, 2);
+				default -> null;
+				};
 			default -> null;
 			};
 			if (alias != null) {
@@ -336,6 +358,30 @@ public final class RelayProps {
 			}
 		}
 		return booleanWriteChannel.address().toString();
+	}
+
+	private static RelayContactFilter createRelayContactFilter(//
+			ResourceBundle bundle, //
+			boolean onlyHighVoltageRelays, //
+			List<String> highVoltageRelays, //
+			List<String> channelFilter //
+	) {
+		return RelayContactFilter.create() //
+				.withChannelFilter((component, channel) -> //
+				!("io0".equals(component.id())
+						&& channelFilter.stream().anyMatch(c -> c.equals(channel.channelId().id())))) //
+				.withChannelAliasMapper((component, channel) -> relayAliasMapper(bundle, channel)) //
+				.withDisabledReasons((component, channel) -> {
+					if (!onlyHighVoltageRelays) {
+						return emptyList();
+					}
+					if ("io0".equals(component.id()) //
+							&& highVoltageRelays.stream() //
+									.anyMatch(c -> c.equals(channel.channelId().id()))) {
+						return List.of(translate(bundle, "relay.notApproved"));
+					}
+					return emptyList();
+				});
 	}
 
 	/**
@@ -390,8 +436,7 @@ public final class RelayProps {
 				field.setMissingOptionsText(translate(parameter.bundle(), "relay.missingOptions"));
 
 				final var information = parameter.relayContactInformation();
-				final var defaultString = " ("
-						+ TranslationUtil.getTranslation(parameter.bundle(), "relay.defaultRelayContact") + ")";
+				final var defaultString = " (" + getTranslation(parameter.bundle(), "relay.defaultRelayContact") + ")";
 
 				final BiFunction<Nameable, RelayContactInfo, BooleanExpression> singleDisabledExpression = (nameable,
 						channel) -> {
@@ -430,7 +475,10 @@ public final class RelayProps {
 						channelInfo) -> {
 					final var isDefault = information.defaultRelays().stream() //
 							.filter(t -> t.matchesRelay().test(relayInfo)) //
-							.map(t -> t.preferredRelays()).findAny() //
+							.map(PreferredRelay::preferredRelays) //
+							// Preferred relay definitions may cover only some requested contacts.
+							.filter(t -> t.length >= contactPosition) //
+							.findAny() //
 							.map(t -> relayInfo.channels().stream()
 									.filter(r -> r.position() == t[contactPosition - 1] - 1) //
 									.findAny().map(channelInfo::equals).orElse(false))
@@ -458,8 +506,8 @@ public final class RelayProps {
 					return Exp.ifElse(exp, //
 							StringExpression.of(channelDisplayName), //
 							StringExpression.of(channelDisplayName //
-									+ " - " + TranslationUtil.getTranslation(parameter.bundle(),
-											"relay.relayContactAlreadyUsed", componentsString)) //
+									+ " - " + getTranslation(parameter.bundle(), "relay.relayContactAlreadyUsed",
+											componentsString)) //
 					);
 				};
 				information.allRelays().forEach(relayInfo -> {
@@ -492,21 +540,64 @@ public final class RelayProps {
 			P extends BundleProvider> AppDef<APP, PROP, P> phaseGroup(//
 					PROP... phaseDefs //
 	) {
+		return phaseGroup(Map.of(), phaseDefs);
+	}
+
+	/**
+	 * Creates a {@link AppDef} for a group of relay contacts that must be unique.
+	 *
+	 * @param <APP>            the type of the app
+	 * @param <PROP>           the type of the property
+	 * @param <P>              the type of parameter
+	 * @param activeConditions optional active conditions for relay contacts;
+	 *                         contacts without a condition are always active
+	 * @param phaseDefs        the {@link AppDef AppDefs} of the relay contacts
+	 * @return the {@link AppDef}
+	 */
+	@SafeVarargs
+	public static <APP extends OpenemsApp, //
+			PROP extends Nameable & Type<PROP, APP, P>, //
+			P extends BundleProvider> AppDef<APP, PROP, P> phaseGroup(//
+					Map<PROP, BooleanExpression> activeConditions, //
+					PROP... phaseDefs //
+	) {
 		return AppDef.copyOfGeneric(defaultDef(), def -> {
 			def.setField(JsonFormlyUtil::buildFieldGroupFromNameable, (app, property, l, parameter, field) -> {
+				final var propertyToShowError = Arrays.stream(phaseDefs) //
+						.filter(phaseDef -> !activeConditions.containsKey(phaseDef)) //
+						.reduce((first, last) -> last) //
+						.orElse(phaseDefs[phaseDefs.length - 1]);
 
 				for (var phaseDef : phaseDefs) {
-					final var array = Exp.array(Arrays.stream(phaseDefs).filter(t -> t != phaseDef)
-							.map(Exp::currentModelValue).toArray(Variable[]::new));
+					final var currentContact = activeConditions.containsKey(phaseDef) //
+							? activeConditions.get(phaseDef).ifElse(Exp.currentModelValue(phaseDef), //
+									Exp.dynamic("null"))//
+							: Exp.currentModelValue(phaseDef);
+					final var otherContactValues = Exp//
+							.array(Arrays.stream(phaseDefs).filter(t -> t != phaseDef)
+									.map(t -> activeConditions.containsKey(t)//
+											? activeConditions.get(t).ifElse(Exp.currentModelValue(t), //
+													Exp.dynamic("null"))//
+											: Exp.currentModelValue(t))
+									.toArray(Variable[]::new)) //
+							.filter(Variable::notNull);
 
-					final var expression = array.every(t -> Exp.currentModelValue(phaseDef).notEqual(t));
-					final var errorMessage = TranslationUtil.getTranslation(parameter.bundle(),
-							"relay.duplicatedRelayContactSelected");
+					final var expression = currentContact.isNull()//
+							.or(otherContactValues.every(currentContact::notEqual));
+					final var errorMessage = getTranslation(parameter.bundle(), "relay.duplicatedRelayContactSelected");
 					field.setCustomValidation(phaseDef.name() + "_VALIDATION", expression,
-							StringExpression.of(errorMessage), phaseDefs[phaseDefs.length - 1]);
+							StringExpression.of(errorMessage), propertyToShowError);
 				}
 				field.setFieldGroup(Arrays.stream(phaseDefs) //
-						.map(type -> type.def().getField().get(app, type, l, parameter).build()) //
+						.map(type -> {
+							final var relayField = type.def().getField().get(app, type, l, parameter).build();
+							if (!activeConditions.isEmpty() && type == propertyToShowError) {
+								// Group errors must be visible even if this relay has not been touched.
+								relayField.add("validation",
+										JsonUtils.buildJsonObject().addProperty("show", true).build());
+							}
+							return relayField;
+						}) //
 						.collect(toJsonArray())) //
 						.hideKey();
 			});

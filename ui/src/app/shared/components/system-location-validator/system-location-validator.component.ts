@@ -1,4 +1,4 @@
-import { Component, EventEmitter, inject, Input, OnInit, Output } from "@angular/core";
+import { ChangeDetectionStrategy, Component, EventEmitter, inject, Input, OnInit, Output } from "@angular/core";
 import { FormGroup, ReactiveFormsModule } from "@angular/forms";
 import { IonicModule } from "@ionic/angular";
 import { FormlyFieldConfig, FormlyModule } from "@ngx-formly/core";
@@ -12,8 +12,15 @@ import { ObjectUtils } from "../../utils/object/object-utils";
 import { PromiseUtils } from "../../utils/promise/promise.utils";
 import { Edge } from "../edge/edge";
 import { FormlyUtils } from "../formly/formly-utils";
+import cz from "./i18n/cz.json";
 import de from "./i18n/de.json";
 import en from "./i18n/en.json";
+import es from "./i18n/es.json";
+import fr from "./i18n/fr.json";
+import ja from "./i18n/ja.json";
+import lt from "./i18n/lt.json";
+import nl from "./i18n/nl.json";
+import sv from "./i18n/sv.json";
 import { GeoCodeJsonRpc } from "./json-rpc/geo-code-json-rpc";
 
 export type ComponentData = {
@@ -32,38 +39,32 @@ export interface LocationModel {
 }
 
 export type GeoResult = {
-    country: string,
-    countryCode: string,
-    currency: string,
-    houseNumber: string,
-    latitude: string,
-    longitude: string,
-    openStreetMapUrl: string,
-    placeName: string,
-    postcode: string,
-    road: string,
-    subdivision: string,
-    subdivisionCode: string,
-    timezone: string,
+    country: string;
+    countryCode: string;
+    currency: string;
+    houseNumber: string;
+    latitude: string;
+    longitude: string;
+    openStreetMapUrl: string;
+    placeName: string;
+    postcode: string;
+    road: string;
+    subdivision: string;
+    subdivisionCode: string;
+    timezone: string;
 };
 
 export type ValidatorContext = "INSTALLATION" | "PROFILE";
 
 export type SaveResult =
-    | { status: "SUCCESS", geoResult: GeoResult }
-    | { status: "UNKNOWN_ADDRESS_SELECTED" }
-    | { status: "INVALID" };
+    { status: "SUCCESS"; geoResult: GeoResult } | { status: "UNKNOWN_ADDRESS_SELECTED" } | { status: "INVALID" };
 
 @Component({
     selector: "system-location-validator",
     templateUrl: "./system-location-validator.component.html",
     standalone: true,
-    imports: [
-        IonicModule,
-        ReactiveFormsModule,
-        FormlyModule,
-        TranslateModule,
-    ],
+    changeDetection: ChangeDetectionStrategy.Eager,
+    imports: [IonicModule, ReactiveFormsModule, FormlyModule, TranslateModule],
 })
 export class SystemLocationValidatorComponent implements OnInit {
     @Input() public edge: Edge | null = null;
@@ -75,7 +76,12 @@ export class SystemLocationValidatorComponent implements OnInit {
 
     protected form: FormGroup = new FormGroup({});
     protected fields: FormlyFieldConfig[] = [];
-    protected model: LocationModel = { street: "", zip: "", city: "", country: "" };
+    protected model: LocationModel = {
+        street: "",
+        zip: "",
+        city: "",
+        country: "",
+    };
 
     protected geoCodeForm: FormGroup = new FormGroup({});
     protected geoCodeFields: FormlyFieldConfig[] = [];
@@ -94,10 +100,9 @@ export class SystemLocationValidatorComponent implements OnInit {
 
     private geoResults: GeoResult[] = [];
 
-    constructor(private translate: TranslateService) { }
+    constructor(private translate: TranslateService) {}
 
     public async ngOnInit() {
-
         this.edge ??= await this.service.getCurrentEdge();
         const config = await this.service.getConfig();
 
@@ -141,7 +146,7 @@ export class SystemLocationValidatorComponent implements OnInit {
         });
 
         const [error, response] = await PromiseUtils.Functions.handle(
-            this.edge.sendStateFullRequest(this.websocket, request)
+            this.edge.sendStateFullRequest(this.websocket, request),
         );
 
         if (error) {
@@ -187,14 +192,17 @@ export class SystemLocationValidatorComponent implements OnInit {
             { name: "latitude", value: selectedGeo.latitude ?? -999.0 },
             { name: "longitude", value: selectedGeo.longitude ?? -999.0 },
             { name: "timezone", value: selectedGeo.timezone ?? "" },
-            { name: "subdivisionCode", value: selectedGeo.subdivisionCode?.replace("-", "_") ?? "UNDEFINED" },
+            {
+                name: "subdivisionCode",
+                value: selectedGeo.subdivisionCode?.replace("-", "_") ?? "UNDEFINED",
+            },
         ];
 
         this.isSaving = true;
         this.isBusyChange.emit(true);
 
         const [error] = await PromiseUtils.Functions.handle(
-            this.edge.updateAppConfig(this.websocket, "_meta", properties)
+            this.edge.updateAppConfig(this.websocket, "_meta", properties),
         );
 
         this.isSaving = false;
@@ -219,7 +227,17 @@ export class SystemLocationValidatorComponent implements OnInit {
 
     private async initTranslationsAndFields() {
         const [error, translations] = await PromiseUtils.Functions.handle(
-            Language.normalizeAdditionalTranslationFiles({ de: de, en: en })
+            Language.normalizeAdditionalTranslationFiles({
+                cs: cz,
+                de: de,
+                en: en,
+                es: es,
+                fr: fr,
+                ja: ja,
+                lt: lt,
+                nl: nl,
+                sv: sv,
+            }),
         );
 
         if (error) {
@@ -259,11 +277,11 @@ export class SystemLocationValidatorComponent implements OnInit {
         let defaultIndex = 0;
 
         results.forEach((geoCode, index) => {
-            const hasNotMinRequirements = Object.values(ObjectUtils.pickProperties(geoCode, ["country", "postcode", "placeName"])).some((el) => el === null);
+            const pickedProperties = ObjectUtils.pickProperties(geoCode, ["country", "postcode", "placeName"]);
+            const hasNotMinRequirements =
+                pickedProperties == null || Object.values(pickedProperties).some((el) => el === null);
 
-            const street = geoCode.road && geoCode.houseNumber
-                ? `${geoCode.road} ${geoCode.houseNumber}, `
-                : "";
+            const street = geoCode.road && geoCode.houseNumber ? `${geoCode.road} ${geoCode.houseNumber}, ` : "";
 
             const label = `${street}${geoCode.postcode ?? ""}, ${geoCode.placeName ?? ""}, ${geoCode.country ?? ""}`;
 
@@ -300,10 +318,8 @@ export class SystemLocationValidatorComponent implements OnInit {
         });
 
         this.isGeoFormVisible = options.length > 0;
-
-        if (this.isGeoFormVisible) {
-            this.geoCodeModel.index = defaultIndex;
-        }
+        this.geoCodeModel.index = this.isGeoFormVisible ? defaultIndex : null;
+        this.geoCodeForm.get("index")?.setValue(this.geoCodeModel.index);
     }
 
     private generateFields(): FormlyFieldConfig[] {
@@ -346,14 +362,16 @@ export class SystemLocationValidatorComponent implements OnInit {
     }
 
     private hasMatchingAddress(results?: GeoResult[]): boolean {
-        return results ? results.some(r => this.isMatchingAddress(r)) : false;
+        return results ? results.some((r) => this.isMatchingAddress(r)) : false;
     }
 
     private isMatchingAddress(geo: GeoResult): boolean {
         const street = geo.road && geo.houseNumber ? `${geo.road} ${geo.houseNumber}` : "";
-        return street === (this.model.street).replaceAll(",", "") &&
+        return (
+            street === this.model.street.replaceAll(",", "") &&
             geo.postcode === this.model.zip &&
             geo.placeName === this.model.city &&
-            CountryUtils.fromCountryCode(geo.country ?? "") === this.model.country;
+            CountryUtils.fromCountryCode(geo.countryCode ?? "") === this.model.country
+        );
     }
 }

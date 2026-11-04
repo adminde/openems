@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { ChangeDetectionStrategy, Component } from "@angular/core";
 import { ReactiveFormsModule } from "@angular/forms";
 import { ActivatedRoute } from "@angular/router";
 import { ModalController } from "@ionic/angular";
@@ -15,13 +15,21 @@ import { Service } from "src/app/shared/shared";
 import { Language } from "src/app/shared/type/language";
 import { SharedControllerIoHeatpump } from "../../shared/shared";
 import { ChartComponent } from "../chart/chart";
+import cz from "../shared/i18n/cz.json";
 import de from "../shared/i18n/de.json";
 import en from "../shared/i18n/en.json";
+import es from "../shared/i18n/es.json";
+import fr from "../shared/i18n/fr.json";
+import ja from "../shared/i18n/ja.json";
+import lt from "../shared/i18n/lt.json";
+import nl from "../shared/i18n/nl.json";
+import sv from "../shared/i18n/sv.json";
 
 @Component({
     selector: "controller-io-heatpump-overview",
     templateUrl: "./new-navigation.html",
     standalone: true,
+    changeDetection: ChangeDetectionStrategy.Eager,
     imports: [
         CommonUiModule,
         LocaleProvider,
@@ -34,7 +42,6 @@ import en from "../shared/i18n/en.json";
     ],
 })
 export class ControllerIoHeatpumpHistoryComponent extends AbstractHistoryChartOverview {
-
     protected readonly STATES = SharedControllerIoHeatpump.getHeatPumpStates(this.translate);
     protected chartType: "line" | "bar" = "line";
 
@@ -42,10 +49,20 @@ export class ControllerIoHeatpumpHistoryComponent extends AbstractHistoryChartOv
         public override service: Service,
         protected override route: ActivatedRoute,
         public override modalCtrl: ModalController,
-        private translate: TranslateService,
+        private readonly translate: TranslateService,
     ) {
         super(service, route, modalCtrl);
-        Language.normalizeAdditionalTranslationFiles({ de: de, en: en }).then((translations) => {
+        Language.normalizeAdditionalTranslationFiles({
+            cs: cz,
+            de: de,
+            en: en,
+            es: es,
+            fr: fr,
+            ja: ja,
+            lt: lt,
+            nl: nl,
+            sv: sv,
+        }).then((translations) => {
             for (const { lang, translation, shouldMerge } of translations) {
                 translate.setTranslation(lang, translation, shouldMerge);
             }
@@ -55,5 +72,4 @@ export class ControllerIoHeatpumpHistoryComponent extends AbstractHistoryChartOv
     protected setChartConfig(event: ChartTypes.ChartConfig) {
         this.chartType = event.chartType;
     }
-
 }

@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, model } from "@angular/core";
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, model } from "@angular/core";
 import { FormBuilder } from "@angular/forms";
 import { ActivatedRoute } from "@angular/router";
 import { ModalController } from "@ionic/angular";
@@ -10,21 +10,28 @@ import { JsCalendarAddTaskComponent } from "src/app/shared/components/schedule/j
 import { Service, Websocket } from "src/app/shared/shared";
 import { Language } from "src/app/shared/type/language";
 import { TSignalValue } from "src/app/shared/type/utility";
+import cz from "../../../i18n/cz.json";
 import de from "../../../i18n/de.json";
 import en from "../../../i18n/en.json";
+import es from "../../../i18n/es.json";
+import fr from "../../../i18n/fr.json";
+import ja from "../../../i18n/ja.json";
+import lt from "../../../i18n/lt.json";
+import nl from "../../../i18n/nl.json";
+import sv from "../../../i18n/sv.json";
 import { SharedSchedulerJsCalendar } from "../../../shared-scheduler-js-calendar";
 
 @Component({
     templateUrl: "./add.html",
-    imports: [
-        AddTaskComponent,
-        CommonUiModule,
-    ],
+    changeDetection: ChangeDetectionStrategy.Eager,
+    imports: [AddTaskComponent, CommonUiModule],
 })
 export class SchedulerJsCalendarAddTaskComponent extends JsCalendarAddTaskComponent {
     public allowedPeriods: TSignalValue<TaskFormComponent["allowedPeriods"]> = ["daily", "weekly", "monthly"];
-    protected payload = model<SharedSchedulerJsCalendar.SchedulerJsCalendarPayload>(new SharedSchedulerJsCalendar.SchedulerJsCalendarPayload());
-    protected controllerOptions: { value: string, label: string }[] = [];
+    protected payload = model<SharedSchedulerJsCalendar.SchedulerJsCalendarPayload>(
+        new SharedSchedulerJsCalendar.SchedulerJsCalendarPayload(),
+    );
+    protected controllerOptions: { value: string; label: string }[] = [];
 
     constructor(
         protected override websocket: Websocket,
@@ -36,7 +43,17 @@ export class SchedulerJsCalendarAddTaskComponent extends JsCalendarAddTaskCompon
         public override ref: ChangeDetectorRef,
     ) {
         super(websocket, route, service, modalController, translate, formBuilder, ref);
-        Language.normalizeAdditionalTranslationFiles({ de: de, en: en }).then((translations) => {
+        Language.normalizeAdditionalTranslationFiles({
+            cs: cz,
+            de: de,
+            en: en,
+            es: es,
+            fr: fr,
+            ja: ja,
+            lt: lt,
+            nl: nl,
+            sv: sv,
+        }).then((translations) => {
             for (const { lang, translation, shouldMerge } of translations) {
                 this.translate.setTranslation(lang, translation, shouldMerge);
             }
@@ -44,10 +61,14 @@ export class SchedulerJsCalendarAddTaskComponent extends JsCalendarAddTaskCompon
     }
 
     setValue(event: CustomEvent) {
-        this.payload.update(el => { el.setValue({ controllerIds: [event.detail.value] as string[] }); return el; });
+        this.payload.update((el) => {
+            el.setValue({ controllerIds: [event.detail.value] as string[] });
+            return el;
+        });
     }
 
-    public ionViewWillEnter() {
+    public override ngOnInit() {
+        super.ngOnInit();
         this.controllerOptions = SharedSchedulerJsCalendar.getControllerOptions(this.service);
     }
 }

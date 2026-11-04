@@ -37,6 +37,7 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import com.google.gson.JsonObject;
 
+import io.openems.common.exceptions.OpenemsError;
 import io.openems.common.exceptions.OpenemsError.OpenemsNamedException;
 import io.openems.common.exceptions.OpenemsException;
 import io.openems.common.function.ThrowingSupplier;
@@ -235,6 +236,7 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 				.getOtherAppConfigurations(ignoreInstances.stream().map(t -> t.instanceId).toArray(UUID[]::new));
 
 		var errors = new LinkedList<String>();
+		var failedTasks = new LinkedList<AggregateTask<?>>();
 		final var language = user == null ? null : user.getLanguage();
 
 		// execute all tasks
@@ -245,12 +247,20 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 				final var errorMessage = task.getGeneralFailMessage(language);
 				this.log.error(errorMessage, e);
 				errors.add(errorMessage);
+				failedTasks.add(task);
 			} catch (RuntimeException | Error e) {
 				this.log.error("Unexpected error during Task execution.", e);
 			}
 		}
 
 		if (!errors.isEmpty()) {
+			if (errors.size() == 1 //
+					&& ComponentAggregateTask.class.isAssignableFrom(failedTasks.get(0).getClass())) {
+				// Reported as a distinct, structured error since this is the one failure the UI
+				// can resolve on its own (by removing leftover/stale component config and
+				// retrying).
+				throw OpenemsError.EDGE_APP_COMPONENTS_UPDATE_FAILED.exception(errors.get(0));
+			}
 			throw new OpenemsException(errors.stream().collect(Collectors.joining("|")));
 		}
 
@@ -513,6 +523,19 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 					var allInstances = this.getAllInstances();
 					// add already existing dependencies only if not existing
 					for (var dependency : Optional.ofNullable(oldAppConfig.instance.dependencies).orElse(emptyList())) {
+						// a dependency can not be updated, so if a dependency needs to be updated it is
+						// first removed here so it can be readded later with the updated instance id as
+						// a new dependency.
+						var dependencyDeclaration = dc.config.dependencies().stream() //
+								.filter(t -> t.key.equals(dependency.key)).findFirst() //
+								.orElse(null);
+						if (dependencyDeclaration != null) {
+							var specificConfig = this.determineDependencyConfig(dependencyDeclaration.appConfigs);
+							if (specificConfig != null && specificConfig.specificInstanceId != null
+									&& !specificConfig.specificInstanceId.equals(dependency.instanceId)) {
+								continue;
+							}
+						}
 						// check if dependency is not already added
 						if (dependencies.stream().anyMatch(d -> d.key.equals(dependency.key))) {
 							continue;
@@ -772,8 +795,12 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 	private DependencyDeclaration.AppDependencyConfig getAppDependencyConfig(OpenemsAppInstance instance,
 			List<DependencyDeclaration.AppDependencyConfig> appDependencyConfigs) {
 		for (var config : appDependencyConfigs) {
-			if ((config.appId != null && config.appId.equals(instance.appId))
-					|| (config.specificInstanceId != null && config.specificInstanceId.equals(instance.instanceId))) {
+			if (config.specificInstanceId != null && config.specificInstanceId.equals(instance.instanceId)) {
+				return config;
+			}
+		}
+		for (var config : appDependencyConfigs) {
+			if (config.appId != null && config.appId.equals(instance.appId)) {
 				return config;
 			}
 		}
@@ -1350,11 +1377,18 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 		}
 		ExistingDependencyConfig oldAppConfig = null;
 		if (dc.isDependency()) {
-			oldAppConfig = oldInstances.remove(new AppIdKey(dc.parent.getAppId(), dc.sub.key));
+			final var oldAppConfigKey = new AppIdKey(dc.parent.getAppId(), dc.sub.key);
+			oldAppConfig = oldInstances.remove(oldAppConfigKey);
 
 			// if not found check if there is a old instance with the given app id
 			if (oldAppConfig == null) {
 				oldAppConfig = oldInstances.remove(new AppIdKey(dc.parent.getAppId(), dc.sub.key, dc.app.getAppId()));
+			}
+
+			if (oldAppConfig != null && dc.appDependencyConfig.specificInstanceId != null
+					&& !dc.appDependencyConfig.specificInstanceId.equals(oldAppConfig.instance.instanceId)) {
+				oldInstances.put(oldAppConfigKey, oldAppConfig);
+				oldAppConfig = null;
 			}
 
 			if (oldAppConfig != null) {
@@ -1482,7 +1516,7 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 						continue;
 					}
 					var subApp = config.dependencies().stream().filter(t -> t.key.equals(dependency.key)).findFirst()
-							.get();
+							.orElse(null);
 					var dependencyConfig = this.foreachExistingDependency(dependencyApp, target, consumer, instance,
 							subApp, l, alreadyIteratedApps, includeInstance);
 					if (dependencyConfig != null) {
@@ -1536,7 +1570,7 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 			String removeKey = null;
 			for (var entry : copy.entrySet()) {
 				var id = JsonUtils.getAsOptionalString(entry.getValue()).orElse(null);
-				if (id != null && component.id().startsWith(id)) {
+				if (id != null && component.id().startsWith(id + entry.getKey() + ":")) {
 					removeKey = entry.getKey();
 					propertyKeyToCurrentId.put(entry.getKey(), id);
 					break;
@@ -1797,23 +1831,16 @@ public class AppManagerAppHelperImpl implements AppManagerAppHelper {
 	 * @return the {@link ResourceBundle}
 	 */
 	public static ResourceBundle getTranslationBundle(Language language) {
-		if (language == null) {
-			language = Language.DEFAULT;
-		}
-		// TODO translation
-		switch (language) {
-		case CZ:
-		case ES:
-		case FR:
-		case NL:
-			language = Language.EN;
-			break;
-		case DE:
-		case EN:
-			break;
-		}
+		final var availableLanguage = switch (language) {
+		// Language was not set -> fall back to default (currently GERMAN)
+		case null -> Language.DEFAULT;
+		// Translations are not available -> fall back to ENGLISH
+		case CS, ES, FR, NL, JA, LT, SV -> Language.EN;
+		case DE, EN -> language;
+		};
 
-		return ResourceBundle.getBundle("io.openems.edge.core.appmanager.dependency.translation", language.getLocal());
+		return ResourceBundle.getBundle("io.openems.edge.core.appmanager.dependency.translation",
+				availableLanguage.getLocal());
 	}
 
 	@Override
