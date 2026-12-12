@@ -138,6 +138,7 @@ export abstract class AbstractHistoryChart implements OnInit, OnDestroy, AfterCo
     @Input() public set chartHeightOffset(value: number | null) {
         this.heightOffset = value;
         this.viewHeight = this.calculateViewHeight();
+        this.chartHeightRevision.update((revision) => revision + 1);
     }
 
     /**
