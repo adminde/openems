@@ -47,6 +47,9 @@ import io.openems.edge.controller.api.backend.api.BackendFeature;
 	@AttributeDefinition(name = "Aggregated values Persistence Priority", description = "Send only Channels as aggregated values with a Persistence Priority greater-or-equals this.")
 	PersistencePriority aggregationPriority() default PersistencePriority.LOW;
 
+	@AttributeDefinition(name = "Aggregated values Interval", description = "Aggregate Channel values over this interval before sending them.")
+	AggregationInterval aggregationInterval() default AggregationInterval.FIVE_MINUTES;
+
 	@AttributeDefinition(name = "Resend values Persistence Priority", description = "Resend only Channels with a Persistence Priority greater-or-equals this. Should match with the persistence priority configured in your timedata.")
 	PersistencePriority resendPriority() default PersistencePriority.HIGH;
 
