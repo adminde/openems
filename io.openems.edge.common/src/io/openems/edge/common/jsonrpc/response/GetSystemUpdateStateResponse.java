@@ -60,6 +60,16 @@ public class GetSystemUpdateStateResponse extends JsonrpcResponseSuccess {
 	}
 
 	/**
+	 * Builds a {@link GetSystemUpdateStateResponse} for the unknown state.
+	 *
+	 * @param id the request ID
+	 * @return the {@link GetSystemUpdateStateResponse}
+	 */
+	public static GetSystemUpdateStateResponse isUnknown(UUID id) {
+		return new GetSystemUpdateStateResponse(id, SystemUpdateState.unknownState());
+	}
+
+	/**
 	 * Builds a {@link GetSystemUpdateStateResponse} for the unknown, updated or
 	 * available state.
 	 *

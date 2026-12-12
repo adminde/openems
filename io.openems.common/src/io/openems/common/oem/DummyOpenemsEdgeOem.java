@@ -90,7 +90,7 @@ public class DummyOpenemsEdgeOem implements OpenemsEdgeOem {
 
 	@Override
 	public SystemUpdateParams getSystemUpdateParams() {
-		return new SystemUpdateParams(null, null, null, null);
+		return new SystemUpdateParams("openems");
 	}
 
 	private final Map<String, String> links = new ImmutableMap.Builder<String, String>()//

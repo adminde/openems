@@ -7,23 +7,25 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import io.openems.edge.common.jsonrpc.response.ExecuteSystemCommandResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.openems.common.OpenemsConstants;
 import io.openems.common.exceptions.OpenemsError.OpenemsNamedException;
 import io.openems.common.exceptions.OpenemsException;
 import io.openems.common.jsonrpc.base.JsonrpcResponseSuccess;
 import io.openems.common.utils.ThreadPoolUtils;
-import io.openems.edge.common.jsonrpc.base.ExecuteSystemCommand;
 import io.openems.edge.common.jsonrpc.base.GetSystemUpdateState.UpdateState;
 import io.openems.edge.common.jsonrpc.request.ExecuteSystemCommandRequest;
 import io.openems.edge.common.jsonrpc.request.ExecuteSystemUpdateRequest;
 import io.openems.edge.common.jsonrpc.request.GetSystemUpdateStateRequest;
+import io.openems.edge.common.jsonrpc.response.ExecuteSystemCommandResponse;
 import io.openems.edge.common.jsonrpc.response.GetSystemUpdateStateResponse;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -37,6 +39,9 @@ public class SystemUpdateHandler {
 	private static final String MARKER_FINISHED = MARKER + "FINISHED ";
 	private static final String MARKER_FINISHED_SUCCESSFULLY = MARKER_FINISHED + "SUCCESSFULLY";
 	private static final String MARKER_FINISHED_WITH_ERROR = MARKER_FINISHED + "WITH ERROR";
+
+	private static final String APT_CANDIDATE = "Candidate:";
+	private static final String APT_NO_CANDIDATE = "(none)";
 
 	private final Logger log = LoggerFactory.getLogger(SystemUpdateHandler.class);
 	private final HostImpl parent;
@@ -70,6 +75,30 @@ public class SystemUpdateHandler {
 		if (this.updateState.isRunning()) {
 			result.complete(GetSystemUpdateStateResponse.isRunning(request.getId(), this.updateState));
 
+		} else if (params.latestVersionUrl() == null) {
+			if (params.packageName() == null) {
+				result.complete(GetSystemUpdateStateResponse.isUnknown(request.getId()));
+				return result;
+			}
+
+			// Ask apt for the candidate of the package and compare it with the version of
+			// the running code. An Edge without the package or without apt gets no
+			// candidate and reports an unknown state.
+			this.executeSystemCommand("apt-cache policy " + params.packageName(), SHORT_TIMEOUT)
+					.whenComplete((response, ex) -> {
+						if (ex != null) {
+							result.completeExceptionally(ex);
+							return;
+						}
+						var candidate = parseAptCandidate(response.scr.stdout());
+						if (candidate == null) {
+							result.complete(GetSystemUpdateStateResponse.isUnknown(request.getId()));
+							return;
+						}
+						result.complete(GetSystemUpdateStateResponse.from(request.getId(),
+								OpenemsConstants.VERSION.toString(), candidate));
+					});
+
 		} else {
 			// Read currently installed version
 			this.executeSystemCommand("dpkg-query --showformat='${Version}' --show " + params.packageName(), //
@@ -98,6 +127,43 @@ public class SystemUpdateHandler {
 					});
 		}
 		return result;
+	}
+
+	/**
+	 * Parses the candidate version from the output of 'apt-cache policy'.
+	 *
+	 * @param lines the output lines
+	 * @return the candidate version, or null if apt offers none
+	 */
+	private static String parseAptCandidate(List<String> lines) {
+		for (var line : lines) {
+			var trimmed = line.trim();
+			if (!trimmed.startsWith(APT_CANDIDATE)) {
+				continue;
+			}
+			var candidate = trimmed.substring(APT_CANDIDATE.length()).trim();
+			return candidate.isEmpty() || candidate.equals(APT_NO_CANDIDATE) ? null : candidate;
+		}
+		return null;
+	}
+
+	/**
+	 * Builds the update script that upgrades the given package with apt-get.
+	 *
+	 * <p>
+	 * The script runs with the privileges of the Edge. It calls apt-get through
+	 * sudo unless the Edge runs as root, so that sudoers can allow exactly these
+	 * commands.
+	 *
+	 * @param packageName the name of the Debian package
+	 * @return the script
+	 */
+	private static String buildAptUpgradeScript(String packageName) {
+		return """
+				SUDO=$([ "$(id -u)" -eq 0 ] || echo "/usr/bin/sudo -n")
+				$SUDO /usr/bin/apt-get update
+				$SUDO /usr/bin/apt-get install --only-upgrade -y %s
+				""".formatted(packageName);
 	}
 
 	private String download(String url) throws IOException {
@@ -156,24 +222,28 @@ public class SystemUpdateHandler {
 		final var params = this.parent.oem.getSystemUpdateParams();
 		Path logFile = null;
 		Path scriptFile = null;
-		String scriptFileUrl = params.updateScriptPath();
-		float totalNumberOfLines = 0;
 		try {
 			logFile = Files.createTempFile("system-update-log-", null);
 			this.updateState.addLog("# Creating Logfile [" + logFile + "]");
 
-			if (scriptFileUrl != null) {
-				// Download Update Script to temporary file
+			final String updateScript;
+			if (params.updateScriptPath() != null) {
 				this.updateState.addLog("# Downloading update script " //
 						+ "[" + params.updateScriptPath() + "]");
-				scriptFile = Files.createTempFile("system-update-script-", null);
-				var script = //
-						"export PS4='" + MARKER_BASH_TRACE + "${LINENO} '; \n" //
-								+ this.download(params.updateScriptPath());
-				Files.write(scriptFile, script.getBytes(StandardCharsets.US_ASCII));
+				updateScript = this.download(params.updateScriptPath());
 
-				totalNumberOfLines = script.split("\r\n|\r|\n").length;
+			} else if (params.packageName() != null) {
+				this.updateState.addLog("# Upgrading package [" + params.packageName() + "] with apt-get");
+				updateScript = buildAptUpgradeScript(params.packageName());
+
+			} else {
+				throw new OpenemsException("System Update is not configured");
 			}
+
+			scriptFile = Files.createTempFile("system-update-script-", null);
+			var script = "export PS4='" + MARKER_BASH_TRACE + "${LINENO} '; \n" + updateScript;
+			Files.write(scriptFile, script.getBytes(StandardCharsets.US_ASCII));
+			final float totalNumberOfLines = script.split("\r\n|\r|\n").length;
 
 			// Make sure 'at' command is available
 			if (this.executeSystemCommand("which at", SHORT_TIMEOUT).get().scr.stdout().isEmpty()) {
@@ -198,11 +268,12 @@ public class SystemUpdateHandler {
 			}
 
 			// Execute Update Script
-			if (scriptFile != null) {
+			{
 				this.updateState.addLog("# Executing update script [" + scriptFile + "]");
+				var scriptParams = Objects.requireNonNullElse(params.updateScriptParams(), "");
 				var response = this.executeSystemCommand("echo '" //
 						+ "  {" //
-						+ "    bash -ex " + scriptFile.toString() + " " + params.updateScriptParams() + "; " //
+						+ "    bash -ex " + scriptFile.toString() + " " + scriptParams + "; " //
 						+ "    if [ $? -eq 0 ]; then " //
 						+ "      echo \"" + MARKER_FINISHED_SUCCESSFULLY + "\"; " //
 						+ "    else " //

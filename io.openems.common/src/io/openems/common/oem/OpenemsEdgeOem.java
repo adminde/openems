@@ -92,8 +92,31 @@ public interface OpenemsEdgeOem {
 		return "edge";
 	}
 
-	public record SystemUpdateParams(String packageName, String latestVersionUrl,
-			String updateScriptPath, String updateScriptParams) {
+	/**
+	 * The parameters for the integrated OpenEMS Edge System-Update feature.
+	 *
+	 * <p>
+	 * If no latestVersionUrl is given, the latest version is the candidate that the
+	 * configured apt repositories offer for the package. If no updateScriptPath is
+	 * given, the update upgrades the package with apt-get.
+	 *
+	 * @param packageName        the name of the Debian package
+	 * @param latestVersionUrl   the URL of a file that holds the latest version
+	 * @param updateScriptPath   the URL of the update script
+	 * @param updateScriptParams the parameters for the update script
+	 */
+	public record SystemUpdateParams(String packageName, String latestVersionUrl, String updateScriptPath,
+			String updateScriptParams) {
+
+		/**
+		 * Creates {@link SystemUpdateParams} that check and update the Debian package
+		 * with apt.
+		 *
+		 * @param packageName the name of the Debian package
+		 */
+		public SystemUpdateParams(String packageName) {
+			this(packageName, null, null, null);
+		}
 	}
 
 	/**
