@@ -127,16 +127,10 @@ export class UserComponent implements OnInit {
     } // Theme as of "Light","Dark" or "System" Themes.
 
     public static getNavigationTree(user: User): NavigationTree {
-        return new NavigationTree(
-            "user",
-            { baseString: "user" },
-            { name: "person-outline" },
-            user.name,
-            "label",
-            [],
-            null,
-            { showOrder: "LOW", hideFavorite: true },
-        );
+        return new NavigationTree("user", { baseString: "user" }, { name: "oe-user" }, user.name, "label", [], null, {
+            showOrder: "LOW",
+            hideFavorite: true,
+        });
     }
 
     ngOnInit() {
@@ -147,6 +141,16 @@ export class UserComponent implements OnInit {
     public setTheme(theme: UserTheme): void {
         this.userTheme = theme;
         this.userService.selectTheme(theme);
+    }
+
+    /**
+     * Shows the theme selection popover with previews of the available themes.
+     */
+    protected async showThemeSelection(): Promise<void> {
+        const selectedTheme = await this.userService.showThemeSelectionModal(this.userTheme);
+        if (selectedTheme != null) {
+            this.userTheme = selectedTheme;
+        }
     }
 
     public applyChanges() {
@@ -239,19 +243,6 @@ export class UserComponent implements OnInit {
         this.websocket.logout();
     }
 
-    // TODO redo when darkMode is applied
-    // protected toggleMode(key: string, event: CustomEvent) {
-    //   let userSettings = this.service.currentUser.settings;
-    //   userSettings[key] = event.detail['checked'];
-
-    //   this.websocket.sendRequest(
-    //     new UpdateUserSettingsRequest({ settings: userSettings })).then(() => {
-    //       this.service.toast(this.translate.instant('GENERAL.CHANGE_ACCEPTED'), 'success');
-    //     }).catch((reason) => {
-    //       this.service.toast(this.translate.instant('GENERAL.CHANGE_FAILED') + '\n' + reason.error.message, 'danger');
-    //     });
-    // }
-
     public navigateToChangelog(event: Event) {
         event.preventDefault();
         const prev = this.routeService.getCurrentUrl();
@@ -295,16 +286,6 @@ export class UserComponent implements OnInit {
 
         this.currentLanguage = language;
         this.translate.use(language.key);
-    }
-
-    /**
-     * Shows the theme selection popover with previews of the available themes.
-     */
-    protected async showThemeSelection(): Promise<void> {
-        const selectedTheme = await this.userService.showThemeSelectionModal(this.userTheme);
-        if (selectedTheme != null) {
-            this.userTheme = selectedTheme;
-        }
     }
 
     private updateUserInformation(): Promise<void> {

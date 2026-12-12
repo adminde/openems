@@ -1,0 +1,81 @@
+= Lambda Heat Pump
+
+Integration of Lambda heat pumps (e.g. the EU-L series) via Modbus TCP or RTU.
+
+== Overview
+
+The Lambda controller acts as Modbus server. All registers are read with function code 0x03 and written
+with function code 0x10, even single registers. A register address is composed of the module type as
+index, the module number as subindex and the data point: `index * 1000 + subindex * 100 + data point`,
+e.g. `1004` is the supply temperature of the first heat pump module.
+
+Besides the heat pump module, the component reads the ambient temperature, the E-Manager and the hot
+water and buffer modules of the storages the heat pump charges. The storage temperatures serve as
+sensors of the corresponding `Tess.Layer`, e.g. `heatPump0/HotWaterTopTemperature`.
+
+== Components
+
+*Factory-PID*: `HeatPump.Lambda`
+
+.Implemented Natures/Interfaces
+* HeatPumpLambda
+* ManagedHeatPump
+* HeatPump
+* ManagedSymmetricHeating
+* SymmetricHeating
+* StartStoppable
+* ModbusComponent
+* OpenemsComponent
+
+.Configuration
+* `id` (String): Component ID (default: "heatPump0")
+* `readOnlyMode` (Boolean): Reads the heat pump without reporting surplus to the E-Manager (default: true)
+* `modbus_id` (String): ID of the Modbus bridge (default: "modbus0")
+* `modbusUnitId` (Integer): Modbus Unit-ID (default: 1)
+* `heatPumpModule` (Integer): Number of the heat pump module in the Lambda module configuration, starting at 1
+* `hotWaterModule` (Integer): Number of the hot water module, or 0 if there is none
+* `heatingModule` (Integer): Number of the buffer module of the heating storage, or 0 if there is none
+* `hotWaterStorage_id` (String): ID of the Thermal ESS charged while the heat pump heats hot water
+* `heatingStorage_id` (String): ID of the Thermal ESS charged while the heat pump heats the heating storage
+* `maxTemperature` (Float): Maximum supply temperature in °C
+* `maxThermalPower` and `minThermalPower` (Integer): Thermal power range of the heat pump in W
+
+== Operation
+
+`StartStop` reflects the compressor runtime: it is `START` from the compressor start through regulation,
+cooling and defrosting, and `STOP` while the pumps start or the heat pump stops.
+
+The storage the heat pump currently charges follows from its operating state: `HEATING` serves the
+heating storage, `HOT_WATER` the hot water storage, and a defrost cycle draws its heat from the storage
+served before. In any other operating state, or if the configured storage is not bound, the heat pump
+reports no storage.
+
+A stopped compressor reports no COP. The last measured COP is held as the best estimate for the next
+start, so `MaxTargetActivePower` and `MinTargetActivePower`, derived from the thermal power range and the
+COP, stay available while the heat pump waits for surplus. Until the first COP has been measured both
+limits are undefined.
+
+Outside of `readOnlyMode`, the `TargetActivePower` is reported to the E-Manager as surplus at the grid
+connection point (register `0102`) every cycle. The E-Manager expects a measurement that includes the
+consumption of its heat pumps, so the reported surplus is the target reduced by their current
+consumption (`EnergyManagerActivePower`). Without a target the reported surplus corresponds to a target
+of zero and the heat pump follows its own heat demand. The resulting consumption target of the
+E-Manager is published as `EnergyManagerTargetActivePower`. The E-Manager has to use "Modbus Client" as
+data source, configured for feed-in values.
+
+The energy Channels are taken from the statistics of the compressor unit. They start over if the
+statistics are reset on the Lambda controller.
+
+== Open Points
+
+The following register details differ between the Lambda documents and need to be verified on a
+device:
+
+* The scale of the COP register, which is documented as [0.01 %] and read as [0.01].
+* The unit of the source volume flow, documented both as [0.01 l/min] and [0.01 m³/h].
+* The word order of the 32 bit energy statistics.
+* Whether the data points 14 to 18 of the heat pump module are readable, which depends on the firmware.
+* Whether the E-Manager derives its consumption target as reported surplus plus the consumption of its
+  heat pumps, i.e. whether `EnergyManagerTargetActivePower` follows the `TargetActivePower`.
+
+https://www.lambda-wp.at[Lambda Wärmepumpen icon:external-link[]]
