@@ -7,10 +7,12 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -37,6 +39,7 @@ import com.auth0.jwk.JwkProviderBuilder;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTCreationException;
+import com.auth0.jwt.exceptions.InvalidClaimException;
 import com.auth0.jwt.exceptions.JWTDecodeException;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.auth0.jwt.interfaces.JWTVerifier;
@@ -86,6 +89,7 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 	private final URI certsUrl;
 
 	private final JWTVerifier verifier;
+	private final String audience;
 
 	private record ConnectState(String codeVerifier, String redirectUri, String oem) {
 
@@ -184,9 +188,52 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 			}
 		};
 
-		this.verifier = JWT.require(Algorithm.RSA256(keyProvider)) //
-				.withIssuer(this.issuerUrl.toString()) //
-				.build();
+		this.verifier = createVerifier(keyProvider, this.issuerUrl.toString(), Clock.systemUTC());
+		this.audience = config.audience();
+	}
+
+	/**
+	 * Creates the {@link JWTVerifier} for access tokens.
+	 *
+	 * @param keyProvider the provider of the public keys of the identity provider
+	 * @param issuer      the expected issuer
+	 * @param clock       the {@link Clock} that decides expiry and not-before
+	 * @return the {@link JWTVerifier}
+	 */
+	static JWTVerifier createVerifier(RSAKeyProvider keyProvider, String issuer, Clock clock) {
+		final var verification = JWT.require(Algorithm.RSA256(keyProvider)) //
+				.withIssuer(issuer);
+		return ((com.auth0.jwt.JWTVerifier.BaseVerification) verification).build(clock);
+	}
+
+	/**
+	 * Asserts that a verified token is meant for this backend.
+	 *
+	 * <p>
+	 * A token is meant for this backend if its audience contains the configured
+	 * audience, or if it was issued to one of the clients of this backend. The
+	 * tokens of the own clients therefore need no audience mapper in the identity
+	 * provider.
+	 *
+	 * @param token     the verified token
+	 * @param audience  the configured audience, or blank to accept every token
+	 * @param clientIds the client ids of this backend
+	 * @throws InvalidClaimException if the token is not meant for this backend
+	 */
+	static void assertAudience(DecodedJWT token, String audience, Set<String> clientIds) {
+		if (audience == null || audience.isBlank()) {
+			return;
+		}
+		final var audiences = token.getAudience();
+		if (audiences != null && audiences.contains(audience)) {
+			return;
+		}
+		final var authorizedParty = token.getClaim("azp").asString();
+		if (authorizedParty != null && clientIds.contains(authorizedParty)) {
+			return;
+		}
+		throw new InvalidClaimException(
+				"The token neither contains the audience of this backend nor was issued to one of its clients.");
 	}
 
 	/**
@@ -215,7 +262,8 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 			final var email = jwtToken.getClaim("email").asString();
 
 			// email is currently treated as login (originally from odoo)
-			return new PasswordAuthenticationResult(jwtToken.getSubject(), email, token);
+			return new PasswordAuthenticationResult(jwtToken.getSubject(), email, token, null,
+					jwtToken.getExpiresAtAsInstant());
 		});
 	}
 
@@ -232,8 +280,8 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 			return CompletableFuture.completedFuture(null);
 		}
 		return CompletableFuture.supplyAsync(() -> this.getOemConfigForRefreshToken(refreshToken), this.executor)
-				.thenCompose(config -> KeycloakApi.logout(this.bridgeHttp, this.issuerUrl.toString(),
-						config.clientId(), config.clientSecret(), refreshToken));
+				.thenCompose(config -> KeycloakApi.logout(this.bridgeHttp, this.issuerUrl.toString(), config.clientId(),
+						config.clientSecret(), refreshToken));
 	}
 
 	@Override
@@ -479,8 +527,8 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 	 * Keycloak names that client in the azp claim of the token.
 	 *
 	 * @param refreshToken the refresh token
-	 * @return the matching config, or the service account config if the token
-	 *         does not name a configured client
+	 * @return the matching config, or the service account config if the token does
+	 *         not name a configured client
 	 */
 	private OAuthOemConfig getOemConfigForRefreshToken(String refreshToken) {
 		try {
@@ -498,7 +546,12 @@ public class OAuthUserAuthenticationServiceImpl implements AuthUserRegistrationS
 
 	private DecodedJWT processAccessToken(String accessToken) {
 		try {
-			return this.verifier.verify(accessToken);
+			final var token = this.verifier.verify(accessToken);
+			final var clientIds = this.oemsConfigs.values().stream() //
+					.map(OAuthOemConfig::clientId) //
+					.collect(Collectors.toUnmodifiableSet());
+			assertAudience(token, this.audience, clientIds);
+			return token;
 		} catch (JWTCreationException exception) {
 			// Invalid Signing configuration / Couldn't convert Claims.
 			this.log.info("JWT failed", exception);
