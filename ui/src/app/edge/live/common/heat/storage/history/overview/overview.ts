@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { ChangeDetectionStrategy, Component } from "@angular/core";
 import { ReactiveFormsModule } from "@angular/forms";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
 import { AbstractHistoryChartOverview } from "src/app/shared/components/chart/abstractHistoryChartOverview";
@@ -11,6 +11,7 @@ import { HeatStorageTotalChartComponent } from "../chart/totalchart";
 @Component({
     selector: "heat-storage-chart-overview",
     templateUrl: "./overview.html",
+    changeDetection: ChangeDetectionStrategy.Eager,
     standalone: true,
     imports: [
         CommonUiModule,
