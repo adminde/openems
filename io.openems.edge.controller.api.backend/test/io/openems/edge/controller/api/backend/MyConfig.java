@@ -4,6 +4,7 @@ import java.net.Proxy.Type;
 
 import io.openems.common.channel.PersistencePriority;
 import io.openems.common.test.AbstractComponentConfig;
+import io.openems.edge.controller.api.backend.api.BackendFeature;
 
 @SuppressWarnings("all")
 public class MyConfig extends AbstractComponentConfig implements Config {
@@ -18,8 +19,11 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 		private int apiTimeout;
 		private PersistencePriority persistencePriority;
 		private PersistencePriority aggregationPriority;
+		private AggregationInterval aggregationInterval = AggregationInterval.FIVE_MINUTES;
 		private PersistencePriority resendPriority;
 		private boolean debugMode;
+		private boolean useDefaultFeatures = true;
+		private BackendFeature[] supportedFeatures = new BackendFeature[0];
 
 		private Builder() {
 		}
@@ -69,6 +73,11 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 			return this;
 		}
 
+		public Builder setAggregationInterval(AggregationInterval aggregationInterval) {
+			this.aggregationInterval = aggregationInterval;
+			return this;
+		}
+
 		public Builder setResendPriority(PersistencePriority resendPriority) {
 			this.resendPriority = resendPriority;
 			return this;
@@ -76,6 +85,16 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 
 		public Builder setDebugMode(boolean debugMode) {
 			this.debugMode = debugMode;
+			return this;
+		}
+
+		public Builder setUseDefaultFeatures(boolean useDefaultFeatures) {
+			this.useDefaultFeatures = useDefaultFeatures;
+			return this;
+		}
+
+		public Builder setSupportedFeatures(BackendFeature... supportedFeatures) {
+			this.supportedFeatures = supportedFeatures;
 			return this;
 		}
 
@@ -141,6 +160,11 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 	}
 
 	@Override
+	public AggregationInterval aggregationInterval() {
+		return this.builder.aggregationInterval;
+	}
+
+	@Override
 	public PersistencePriority resendPriority() {
 		return this.builder.resendPriority;
 	}
@@ -148,6 +172,16 @@ public class MyConfig extends AbstractComponentConfig implements Config {
 	@Override
 	public boolean debugMode() {
 		return this.builder.debugMode;
+	}
+
+	@Override
+	public boolean useDefaultFeatures() {
+		return this.builder.useDefaultFeatures;
+	}
+
+	@Override
+	public BackendFeature[] supportedFeatures() {
+		return this.builder.supportedFeatures;
 	}
 
 }

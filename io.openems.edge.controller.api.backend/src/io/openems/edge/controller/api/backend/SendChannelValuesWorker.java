@@ -1,14 +1,9 @@
 package io.openems.edge.controller.api.backend;
 
-import static java.util.stream.Collectors.counting;
-import static java.util.stream.Collectors.groupingBy;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,27 +16,25 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
-import java.util.stream.Collector;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.TreeBasedTable;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonPrimitive;
 
 import io.openems.common.channel.AccessMode;
+import io.openems.common.channel.Aggregation;
 import io.openems.common.jsonrpc.notification.AggregatedDataNotification;
 import io.openems.common.jsonrpc.notification.TimestampedDataNotification;
 import io.openems.common.timedata.DurationUnit;
+import io.openems.common.types.DataTable;
 import io.openems.common.types.OpenemsType;
 import io.openems.common.utils.ThreadPoolUtils;
 import io.openems.edge.common.channel.Channel;
-import io.openems.edge.common.channel.EnumDoc;
 import io.openems.edge.common.component.OpenemsComponent;
 import io.openems.edge.common.type.TypeUtils;
 
@@ -56,7 +49,6 @@ import io.openems.edge.common.type.TypeUtils;
  */
 public class SendChannelValuesWorker {
 
-	private static final int AGGREGATION_MINUTES = 5;
 	private static final int SEND_VALUES_OF_ALL_CHANNELS_AFTER_SECONDS = 300; /* 5 minutes */
 
 	private final Logger log = LoggerFactory.getLogger(SendChannelValuesWorker.class);
@@ -71,7 +63,7 @@ public class SendChannelValuesWorker {
 	private final ScheduledExecutorService aggregatedExecutor = Executors.newScheduledThreadPool(1,
 			new ThreadFactoryBuilder()
 					.setNameFormat(ControllerApiBackendImpl.COMPONENT_NAME + ":SendAggregatedWorker-%d").build());
-	private final int randomWaitSeconds = new Random().nextInt((int) (AGGREGATION_MINUTES * 60 * 0.9));
+	private final double randomDelayFactor = new Random().nextDouble();
 
 	/**
 	 * If true: next 'send' sends all channel values.
@@ -118,19 +110,21 @@ public class SendChannelValuesWorker {
 	 */
 	public synchronized void collectData() {
 		final var now = ZonedDateTime.now(this.parent.componentManager.getClock());
+		final var interval = this.parent.config.aggregationInterval().getDuration();
 
 		// Update the values of all channels
 		final var enabledComponents = this.parent.componentManager.getEnabledComponents();
 		final var allValues = this.collectData(enabledComponents);
-		final var aggregatedValues = this.collectAggregatedData(now, enabledComponents);
+		final var aggregatedValues = this.collectAggregatedData(now, interval, enabledComponents);
 
 		// Add to send Queue
 		this.executor.execute(new SendTask(this, now.toInstant(), allValues));
 		if (aggregatedValues != null && !aggregatedValues.isEmpty()) {
+			final var delay = getAggregatedDataSendDelay(interval, this.randomDelayFactor);
 			aggregatedValues.rowMap().forEach((timestamp, data) -> {
 				this.aggregatedExecutor.schedule(
-						new SendAggregatedDataTask(this, Instant.ofEpochMilli(timestamp), data), this.randomWaitSeconds,
-						TimeUnit.SECONDS);
+						new SendAggregatedDataTask(this, Instant.ofEpochMilli(timestamp), data), delay.toMillis(),
+						TimeUnit.MILLISECONDS);
 			});
 		}
 	}
@@ -168,10 +162,10 @@ public class SendChannelValuesWorker {
 		}
 	}
 
-	private TreeBasedTable<Long, String, JsonElement> collectAggregatedData(ZonedDateTime now,
+	private DataTable collectAggregatedData(ZonedDateTime now, Duration interval,
 			List<OpenemsComponent> enabledComponents) {
-		final var endTime = now.truncatedTo(DurationUnit.ofMinutes(AGGREGATION_MINUTES));
-		final var startTime = endTime.minusMinutes(AGGREGATION_MINUTES);
+		final var endTime = getAggregationWindowEnd(now, interval);
+		final var startTime = endTime.minus(interval);
 
 		final var timestamp = startTime.toInstant();
 		if (this.lastSendAggregatedDataTimestamp == null) {
@@ -186,7 +180,7 @@ public class SendChannelValuesWorker {
 
 		final var sendAllChannels = this.sendValuesOfAllChannelsAggregated.getAndSet(false);
 
-		final var table = TreeBasedTable.<Long, String, JsonElement>create();
+		final var table = new DataTable();
 		enabledComponents.stream() //
 				.flatMap(component -> component.channels().stream()) //
 				.filter(channel -> // Ignore WRITE_ONLY Channels
@@ -196,28 +190,8 @@ public class SendChannelValuesWorker {
 								.isAtLeast(this.parent.config.aggregationPriority()))
 				.forEach(channel -> {
 					try {
-						// This is the highest timestamp before `startTime`. If existing it is used for
-						// the tailMap to make sure we get a Value even for Channels where the value has
-						// not changed within the last 5 minutes.
-						var channelStartTime = Optional
-								.ofNullable(channel.getPastValues().floorKey(startTime.toLocalDateTime()))
-								.orElse(startTime.toLocalDateTime());
-
-						var value = channel.getPastValues() //
-								.tailMap(channelStartTime, true) //
-								.entrySet() //
-								.stream() //
-								.filter(e -> e.getKey().isBefore(endTime.toLocalDateTime())) //
-								.filter(e -> e.getValue().isDefined()).map(e -> e.getValue().get()) //
-								.collect(aggregateCollector(channel.channelDoc().getUnit().isCumulated(), //
-										channel.getType()));
-
-						// TODO aggregation should be modifiable in Doc e. g. not every EnumDoc may want
-						// this behaviour
-						if (channel.channelDoc() instanceof EnumDoc) {
-							value = aggregateEnumChannel(channel, channelStartTime, endTime.toLocalDateTime());
-						}
-
+						final var value = aggregateChannel(channel, startTime.toLocalDateTime(),
+								endTime.toLocalDateTime());
 						if (!sendAllChannels && value.isJsonNull()) {
 							return;
 						}
@@ -230,115 +204,144 @@ public class SendChannelValuesWorker {
 		return table;
 	}
 
-	// TODO aggregation should be moved to doc
-	protected static JsonElement aggregateEnumChannel(//
-			Channel<?> channel, //
-			LocalDateTime channelStartTime, //
-			LocalDateTime endTime //
-	) {
-		final var doc = channel.channelDoc();
-		if (!(doc instanceof EnumDoc)) {
-			return JsonNull.INSTANCE;
-		}
-		final var numberOfValuesPerOption = channel.getPastValues() //
+	/**
+	 * Gets the end of the latest completed aggregation window, which is also the
+	 * start of the current one.
+	 *
+	 * @param now      the current time
+	 * @param interval the aggregation interval
+	 * @return the end of the window
+	 */
+	protected static ZonedDateTime getAggregationWindowEnd(ZonedDateTime now, Duration interval) {
+		return now.truncatedTo(DurationUnit.of(interval));
+	}
+
+	/**
+	 * Gets the delay before the aggregated values of a window are sent. The delay
+	 * is a random share of up to 90 % of the interval, which spreads the load of
+	 * many Edges on the Backend and keeps the delay shorter than the interval.
+	 *
+	 * @param interval the aggregation interval
+	 * @param factor   a random factor from 0 inclusive to 1 exclusive
+	 * @return the delay
+	 */
+	protected static Duration getAggregatedDataSendDelay(Duration interval, double factor) {
+		return Duration.ofMillis((long) (interval.toMillis() * 0.9 * factor));
+	}
+
+	/**
+	 * Aggregates the values of a Channel within a time window with the
+	 * {@link Aggregation} of its Doc.
+	 *
+	 * @param channel   the {@link Channel}
+	 * @param startTime the start of the window
+	 * @param endTime   the end of the window, exclusive
+	 * @return the aggregated value
+	 * @throws IllegalArgumentException if the values do not match the type of the
+	 *                                  Channel
+	 */
+	protected static JsonElement aggregateChannel(Channel<?> channel, LocalDateTime startTime,
+			LocalDateTime endTime) throws IllegalArgumentException {
+		// This is the highest timestamp before `startTime`. If existing it is used for
+		// the tailMap to make sure we get a Value even for Channels where the value has
+		// not changed within the interval.
+		final var channelStartTime = Optional //
+				.ofNullable(channel.getPastValues().floorKey(startTime)) //
+				.orElse(startTime);
+
+		final var values = channel.getPastValues() //
 				.tailMap(channelStartTime, true) //
 				.entrySet() //
 				.stream() //
 				.filter(e -> e.getKey().isBefore(endTime)) //
 				.filter(e -> e.getValue().isDefined()) //
-				.map(e -> (Integer) e.getValue().get()) //
-				.collect(groupingBy(Function.identity(), counting()));
-
-		final var values = numberOfValuesPerOption.entrySet().stream() //
-				.sorted((o1, o2) -> Long.compare(o2.getValue(), o1.getValue())) //
+				.<Object>map(e -> e.getValue().get()) //
 				.toList();
-
-		final var maxValues = new ArrayList<Integer>();
-		var maxCount = -1L;
-		for (var entry : values) {
-			if (entry.getValue() < maxCount) {
-				break;
-			}
-			if (entry.getValue() == maxCount) {
-				maxValues.add(entry.getKey());
-				continue;
-			}
-			maxCount = entry.getValue();
-			maxValues.clear();
-			maxValues.add(entry.getKey());
-		}
-
-		// pick first value with most appearances
-		for (var entry : channel.getPastValues().descendingMap().entrySet()) {
-			for (var optionValue : maxValues) {
-				if (!entry.getValue().isDefined()) {
-					continue;
-				}
-				final var entryValue = entry.getValue().get();
-				if (((Integer) entryValue).intValue() == optionValue) {
-					return new JsonPrimitive(optionValue);
-				}
-			}
-		}
-		return JsonNull.INSTANCE;
+		return aggregate(channel.channelDoc().getAggregation(), channel.getType(), values);
 	}
 
-	protected static Collector<Object, ?, JsonElement> aggregateCollector(//
-			final boolean isCumulated, //
-			final OpenemsType type //
-	) {
-		return Collector.of(ArrayList::new, //
-				(a, b) -> a.add(b), //
-				(a, b) -> {
-					b.addAll(a);
-					return b;
-				}, //
-				t -> aggregate(isCumulated, type, t) //
-		);
-	}
-
-	protected static JsonElement aggregate(boolean isCumulated, OpenemsType type, Collection<Object> values)
+	/**
+	 * Aggregates values with the given {@link Aggregation}.
+	 *
+	 * @param aggregation the {@link Aggregation}
+	 * @param type        the {@link OpenemsType} of the values
+	 * @param values      the values, oldest first
+	 * @return the aggregated value, or {@link JsonNull} if there are no values
+	 * @throws IllegalArgumentException if the {@link Aggregation} cannot be
+	 *                                  applied to the {@link OpenemsType}
+	 */
+	protected static JsonElement aggregate(Aggregation aggregation, OpenemsType type, List<Object> values)
 			throws IllegalArgumentException {
-		switch (type) {
-		case DOUBLE, FLOAT -> {
-			final var stream = values.stream() //
-					.mapToDouble(item -> TypeUtils.getAsType(OpenemsType.DOUBLE, item));
-			if (isCumulated) {
-				final var maxOpt = stream.max();
-				if (maxOpt.isPresent()) {
-					return new JsonPrimitive(maxOpt.getAsDouble());
-				}
-			} else {
-				final var avgOpt = stream.average();
-				if (avgOpt.isPresent()) {
-					return new JsonPrimitive(avgOpt.getAsDouble());
-				}
-			}
+		if (!aggregation.isApplicableTo(type)) {
+			throw new IllegalArgumentException(
+					"Aggregation [" + aggregation + "] is not applicable to type [" + type + "]");
 		}
-		// round averages to their type
-		case BOOLEAN, LONG, INTEGER, SHORT -> {
+		if (values.isEmpty()) {
+			return JsonNull.INSTANCE;
+		}
+		final var isFloatingPoint = type == OpenemsType.FLOAT || type == OpenemsType.DOUBLE;
+		return switch (aggregation) {
+		case MEAN -> {
+			if (isFloatingPoint) {
+				yield new JsonPrimitive(values.stream() //
+						.mapToDouble(item -> TypeUtils.getAsType(OpenemsType.DOUBLE, item)) //
+						.average().getAsDouble());
+			}
+			// round averages to their type
+			yield new JsonPrimitive(Math.round(values.stream() //
+					.mapToLong(item -> TypeUtils.getAsType(OpenemsType.LONG, item)) //
+					.average().getAsDouble()));
+		}
+		case MAX, MIN -> {
+			if (isFloatingPoint) {
+				final var stream = values.stream() //
+						.mapToDouble(item -> TypeUtils.getAsType(OpenemsType.DOUBLE, item));
+				yield new JsonPrimitive(aggregation == Aggregation.MAX //
+						? stream.max().getAsDouble() //
+						: stream.min().getAsDouble());
+			}
 			final var stream = values.stream() //
 					.mapToLong(item -> TypeUtils.getAsType(OpenemsType.LONG, item));
-			if (isCumulated) {
-				final var maxOpt = stream.max();
-				if (maxOpt.isPresent()) {
-					return new JsonPrimitive(maxOpt.getAsLong());
-				}
-			} else {
-				final var avgOpt = stream.average();
-				if (avgOpt.isPresent()) {
-					return new JsonPrimitive(Math.round(avgOpt.getAsDouble()));
-				}
+			yield new JsonPrimitive(aggregation == Aggregation.MAX //
+					? stream.max().getAsLong() //
+					: stream.min().getAsLong());
+		}
+		case FIRST -> toJson(type, values.get(0));
+		case LATEST -> toJson(type, values.get(values.size() - 1));
+		case MOST_FREQUENT -> toJson(type, mostFrequent(values));
+		case BITWISE_OR -> new JsonPrimitive(values.stream() //
+				.mapToLong(item -> TypeUtils.getAsType(OpenemsType.LONG, item)) //
+				.reduce(0L, (a, b) -> a | b));
+		};
+	}
+
+	/**
+	 * Gets the value that occurs most often. On a tie it is the one that occurs
+	 * last.
+	 *
+	 * @param values the values, oldest first
+	 * @return the most frequent value
+	 */
+	private static Object mostFrequent(List<Object> values) {
+		final var counts = new HashMap<Object, Integer>();
+		Object result = null;
+		var maxCount = 0;
+		for (var value : values) {
+			final var count = counts.merge(value, 1, Integer::sum);
+			if (count >= maxCount) {
+				maxCount = count;
+				result = value;
 			}
 		}
-		case STRING -> {
-			// return first string for now
-			for (var item : values) {
-				return new JsonPrimitive(TypeUtils.<String>getAsType(type, item));
-			}
-		}
-		}
-		return JsonNull.INSTANCE;
+		return result;
+	}
+
+	private static JsonElement toJson(OpenemsType type, Object value) {
+		return switch (type) {
+		case BOOLEAN, SHORT, INTEGER, LONG -> new JsonPrimitive(TypeUtils.<Long>getAsType(OpenemsType.LONG, value));
+		case FLOAT, DOUBLE -> new JsonPrimitive(TypeUtils.<Double>getAsType(OpenemsType.DOUBLE, value));
+		case STRING -> new JsonPrimitive(TypeUtils.<String>getAsType(OpenemsType.STRING, value));
+		};
 	}
 
 	/*
@@ -383,25 +386,25 @@ public class SendChannelValuesWorker {
 			final var timestampMillis = this.timestamp.toEpochMilli() / cycleTime * cycleTime;
 
 			// Prepare message values
-			var sendValuesMap = new HashMap<String, JsonElement>();
+			var sendValuesData = new DataTable();
+			sendValuesData.reserveRow(timestampMillis, this.allValues.size());
 
 			// Collect Changed values
 			for (var entry : this.allValues.entrySet()) {
 				var channelAddress = entry.getKey();
 				var value = entry.getValue();
 				if (!Objects.equals(value, lastAllValues.get(channelAddress))) {
-					sendValuesMap.put(channelAddress, value);
+					sendValuesData.put(timestampMillis, channelAddress, value);
 				}
 			}
 
 			// Create JSON-RPC notification
-			var message = new TimestampedDataNotification();
-			message.add(timestampMillis, sendValuesMap);
+			var message = new TimestampedDataNotification(sendValuesData);
 
 			// Debug-Log
 			if (this.parent.parent.config.debugMode()) {
 				this.parent.parent.logInfo(this.parent.log,
-						"Sending [" + sendValuesMap.size() + " values]: " + sendValuesMap);
+						"Sending [" + sendValuesData.size() + " values]: " + sendValuesData);
 			}
 
 			// Try to send
@@ -436,8 +439,9 @@ public class SendChannelValuesWorker {
 
 		@Override
 		public void run() {
-			final var message = new AggregatedDataNotification();
-			message.add(this.timestamp.toEpochMilli(), this.allValues);
+			final var data = new DataTable();
+			data.putRow(this.timestamp.toEpochMilli(), this.allValues);
+			final var message = new AggregatedDataNotification(data);
 
 			final var wasSent = this.parent.parent.websocket.sendMessage(message);
 

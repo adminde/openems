@@ -14,5 +14,6 @@ export const theme: Omit<Environment, "url" | "backend" | "production" | "debugM
 
     docsUrlPrefix: "https://github.com/adminde/openems/blob/develop/",
     PRODUCT_TYPES: () => null,
+    ENVIRONMENT_PROVIDERS: [],
     ...OemMeta,
 };

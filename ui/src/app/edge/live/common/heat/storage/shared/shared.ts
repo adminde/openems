@@ -18,7 +18,7 @@ export namespace SharedThermalStorage {
      * thermal storages are shown inside the common storage menu instead.
      */
     export function getNavigationTree(translate: TranslateService) {
-        return new NavigationTree("heat-storage", { baseString: "common/heat/storage" }, { name: "flame", color: "danger" }, translate.instant("GENERAL.THERMAL_STORAGE_SYSTEM"), "label", [
+        return new NavigationTree("heat-storage", { baseString: "common/heat/storage" }, { name: "flame", color: "heat" }, translate.instant("GENERAL.THERMAL_STORAGE_SYSTEM"), "label", [
             NavigationConstants.CommonNodes.HISTORY(translate, "heat-storage"),
         ], null).toConstructorParams();
     }
@@ -36,8 +36,8 @@ export namespace SharedThermalStorage {
     }
 
     export function getLinesPerTess(translate: TranslateService, tess: EdgeConfig.Component): OeFormlyField[] {
-        // Positive thermal power charges the storage; negative discharges it —
-        // inverted to the ActivePower convention of a battery storage.
+        // Positive thermal power charges the storage, which is the inverse of the
+        // ActivePower convention of a battery storage.
         return [
             {
                 type: "channel-line",

@@ -90,7 +90,7 @@ public class DummyOpenemsEdgeOem implements OpenemsEdgeOem {
 
 	@Override
 	public SystemUpdateParams getSystemUpdateParams() {
-		return new SystemUpdateParams(null, null, null, null);
+		return new SystemUpdateParams("openems");
 	}
 
 	private final Map<String, String> links = new ImmutableMap.Builder<String, String>()//
@@ -178,7 +178,19 @@ public class DummyOpenemsEdgeOem implements OpenemsEdgeOem {
 					.emptyLink(Language.DE) //
 					.emptyLink(Language.EN) //
 			) //
+			.put("App.FENECON.Pro.9.12", AppLink.create() //
+					.emptyLink(Language.DE) //
+					.emptyLink(Language.EN) //
+			) //
+			.put("App.FENECON.Pro.9.12.Cluster", AppLink.create() //
+					.emptyLink(Language.DE) //
+					.emptyLink(Language.EN) //
+			) //
 			.put("App.System.Fenecon.Home", AppLink.create() //
+					.emptyLink(Language.DE) //
+					.emptyLink(Language.EN) //
+			) //
+			.put("App.Tariff.SpotTariff", AppLink.create() //
 					.emptyLink(Language.DE) //
 					.emptyLink(Language.EN) //
 			) //

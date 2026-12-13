@@ -1,4 +1,4 @@
-import { Component, ViewChild } from "@angular/core";
+import { ChangeDetectionStrategy, Component, ViewChild } from "@angular/core";
 import { ReactiveFormsModule } from "@angular/forms";
 import { TranslateService } from "@ngx-translate/core";
 import { BaseChartDirective } from "ng2-charts";
@@ -16,6 +16,7 @@ import { SharedThermalStorage } from "../../shared/shared";
     selector: "oe-common-heat-storage-total-chart",
     templateUrl: "../../../../../../../shared/components/chart/abstracthistorychart.html",
     standalone: true,
+    changeDetection: ChangeDetectionStrategy.Eager,
     imports: [
         CommonUiModule,
         BaseChartDirective,
@@ -34,7 +35,7 @@ export class HeatStorageTotalChartComponent extends AbstractHistoryChart {
 
         // Anchor the temperature axis to the configured operating band of the
         // storages, so the axis always shows the range from the lowest minimum to
-        // the highest maximum temperature — readable without hovering.
+        // the highest maximum temperature without hovering.
         const readTemperature = (component: EdgeConfig.Component, property: string): number | null => {
             const raw = config.getPropertyFromComponent<number | string>(component, property);
             if (raw == null) {
@@ -110,7 +111,7 @@ export class HeatStorageTotalChartComponent extends AbstractHistoryChart {
                         ? data["_sum/TessThermalPower"]?.map(value => HistoryUtils.ValueConverter.NEGATIVE_AS_ZERO(value))
                         : data["_sum/TessCharge"],
                     nameSuffix: (energyResponse: QueryHistoricTimeseriesEnergyResponse) => energyResponse.result.data["_sum/TessThermalChargeEnergy"],
-                    color: ChartConstants.Colors.GREEN,
+                    color: ChartConstants.Colors.STORAGE_CHARGE,
                     stack: 0,
                 },
                 {
@@ -119,11 +120,12 @@ export class HeatStorageTotalChartComponent extends AbstractHistoryChart {
                         ? data["_sum/TessThermalPower"]?.map(value => HistoryUtils.ValueConverter.POSITIVE_AS_ZERO_AND_INVERT_NEGATIVE(value))
                         : data["_sum/TessDischarge"],
                     nameSuffix: (energyResponse: QueryHistoricTimeseriesEnergyResponse) => energyResponse.result.data["_sum/TessThermalDischargeEnergy"],
-                    color: ChartConstants.Colors.RED,
+                    color: ChartConstants.Colors.STORAGE_DISCHARGE,
                     stack: 1,
                 }];
 
                 if (chartType === "line") {
+                    const shadesOfHeat = ChartConstants.Colors.SHADES_OF_HEAT;
                     output.push({
                         name: translate.instant("GENERAL.SOC"),
                         converter: () => data["Soc"]?.map(el => Utils.multiplySafely(el, 1000)),
@@ -137,7 +139,7 @@ export class HeatStorageTotalChartComponent extends AbstractHistoryChart {
                             ? component.alias + " " + translate.instant("GENERAL.TEMPERATURE")
                             : translate.instant("GENERAL.TEMPERATURE"),
                         converter: () => data[component.id + "/Temperature"]?.map(el => Utils.multiplySafely(el, 100)),
-                        color: ChartConstants.Colors.DEFAULT_PHASES_COLORS[i % ChartConstants.Colors.DEFAULT_PHASES_COLORS.length],
+                        color: shadesOfHeat[i % shadesOfHeat.length],
                         borderDash: [3, 3],
                         yAxisId: ChartAxis.RIGHT_2,
                     })));
@@ -155,7 +157,8 @@ export class HeatStorageTotalChartComponent extends AbstractHistoryChart {
         return HeatStorageTotalChartComponent.getChartData(this.translate, this.chartType, this.config);
     }
 
-    public ionViewDidEnter() {
+    public override ngOnInit() {
+        super.ngOnInit();
         setTimeout(() => {
             this.chart?.chart?.resize();
             this.chart?.update();
