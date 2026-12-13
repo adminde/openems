@@ -52,7 +52,8 @@ type IconColor =
     | "dark"
     | "warning"
     | "normal"
-    | "production";
+    | "production"
+    | "heat";
 
 export type PartialedIcon = TPartialBy<
     Pick<Omit<Icon, "size" | "color"> & { color: IconColor }, "color" | "name">,

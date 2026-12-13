@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { ChangeDetectionStrategy, Component } from "@angular/core";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
 import { ComponentsBaseModule } from "src/app/shared/components/components.module";
 import { AbstractFlatWidget } from "src/app/shared/components/flat/abstract-flat-widget";
@@ -6,6 +6,7 @@ import { AbstractFlatWidget } from "src/app/shared/components/flat/abstract-flat
 @Component({
     selector: "common-heat-storage-widget",
     templateUrl: "./flat.html",
+    changeDetection: ChangeDetectionStrategy.Eager,
     imports: [
         CommonUiModule,
         ComponentsBaseModule,
