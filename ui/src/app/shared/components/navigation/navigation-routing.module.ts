@@ -13,8 +13,8 @@ import { CommonGridExternalLimitationOverviewComponent } from "src/app/edge/live
 import { CommonGridPhaseAccurateOverviewComponent } from "src/app/edge/live/common/grid/history/details/phase-accurate/new-navigation/new-navigation";
 import { CommonGridHistoryComponent } from "src/app/edge/live/common/grid/history/new-navigation/new-navigation";
 import { CommonGridHomeComponent } from "src/app/edge/live/common/grid/new-navigation/new-navigation";
-import { CommonHeatStorageHistoryComponent } from "src/app/edge/live/common/heat/storage/history/new-navigation/new-navigation";
 import { CommonGridSettingsComponent } from "src/app/edge/live/common/grid/settings/settings";
+import { CommonHeatStorageHistoryComponent } from "src/app/edge/live/common/heat/storage/history/new-navigation/new-navigation";
 import { CommonProductionDetailsComponent } from "src/app/edge/live/common/production/details/details";
 import { CommonProductionHistoryComponent } from "src/app/edge/live/common/production/history/new-navigation/new-navigation";
 import { CommonProductionSingleHistoryOverviewComponent } from "src/app/edge/live/common/production/history/phase-accurate/new-navigation/phase-accurate";
